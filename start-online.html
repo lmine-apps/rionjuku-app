@@ -391,6 +391,26 @@ td code { background: transparent; padding: 0; }
 .ban ul { margin: 0; padding-left: 1.2em; font-size: 14.5px; }
 .ban li { margin: 3px 0; }
 .ban p { margin: 8px 0 0; font-size: 13.5px; color: var(--ink-soft); }
+/* ---------- 流れの動画 ---------- */
+.howto { appearance: none; -webkit-appearance: none; display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; margin: 12px 0 0; padding: 12px 14px; color: var(--navy); background: var(--sky-soft); text-align: left; line-height: 1.5;
+  border: 1px solid var(--line); border-radius: 12px; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+.howto small { display: block; font-weight: 400; font-size: 11.5px; color: var(--ink-soft); }
+.howto__ic { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px;
+  padding-left: 2px; color: #fff; background: #12345a; border-radius: 50%; font-size: 11px; line-height: 1; }
+.vidbg { position: fixed; inset: 0; z-index: 1000; display: none; flex-direction: column; align-items: center; justify-content: center;
+  padding: 14px; background: rgba(7, 23, 44, .88); }
+.vidbg.open { display: flex; animation: vidIn .25s ease both; }
+@keyframes vidIn { from { opacity: 0; } to { opacity: 1; } }
+.vidbox { position: relative; }
+.vidframe { position: relative; width: min(84vw, calc(72vh * 9 / 16)); aspect-ratio: 9 / 16; background: #07172c;
+  border-radius: 12px; overflow: hidden; box-shadow: 0 20px 60px rgba(0, 0, 0, .45); }
+.vidframe video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #07172c; }
+.vidx { position: absolute; top: -6px; right: -6px; z-index: 2; width: 40px; height: 40px; color: #07172c; background: #fff;
+  border: 0; border-radius: 50%; font-size: 22px; line-height: 1; cursor: pointer; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.vidclose { margin-top: 12px; padding: 10px 28px; color: #fff; background: none; border: 1px solid rgba(255, 255, 255, .5);
+  border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; }
+@media (prefers-reduced-motion: reduce) { .vidbg.open { animation: none; } }
 </style>
 </head>
 <body>
@@ -406,6 +426,8 @@ td code { background: transparent; padding: 0; }
   <p class="hero__time">LINEから開けば、パスワードの入力はいりません</p>
   <a class="go" id="go" href="index.html">&#9654;&nbsp; 講義をひらく
     <small>スマートフォンのままで大丈夫です</small></a>
+  <button class="howto" id="howto" type="button"><span class="howto__ic">&#9654;</span><span>ご視聴までの流れを動画で見る <small>44秒・音楽が流れます</small></span></button>
+  <div class="vidbg" id="vidbg"><div class="vidbox"><button class="vidx" id="vidx" type="button" aria-label="閉じる">&times;</button><div class="vidframe" id="vidframe"></div></div><button class="vidclose" id="vidclose" type="button">閉じる</button></div>
   <div class="pc">
     <p class="pc__t">パソコンでご覧になる方へ</p>
     <p class="pc__d">パソコンで下のURLをひらき、ご登録のメールアドレスとパスワードでログインしてください。<br>ご登録がまだの方は、先にスマートフォンで上のボタンからお入りいただき、ご登録をお済ませください（下の手順②）。</p>
@@ -568,6 +590,34 @@ td code { background: transparent; padding: 0; }
   if (a) a.href = 'index.html?uid=' + uid;
   var b = document.getElementById('go2');
   if (b) b.href = 'index.html?uid=' + uid;
+})();
+</script>
+<script>
+(function () {
+  // 流れの動画：押したときに用意し、閉じたら止めて片づける
+  var bg = document.getElementById('vidbg'), frame = document.getElementById('vidframe'), btn = document.getElementById('howto');
+  if (!bg || !frame || !btn) return;
+  function close() {
+    var v = frame.querySelector('video');
+    if (v) { try { v.pause(); } catch (e) {} v.removeAttribute('src'); try { v.load(); } catch (e) {} frame.removeChild(v); }
+    bg.classList.remove('open');
+    document.body.style.overflow = '';
+  }
+  btn.addEventListener('click', function () {
+    close();
+    var v = document.createElement('video');
+    v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', ''); v.setAttribute('controls', '');
+    v.setAttribute('preload', 'auto'); v.setAttribute('poster', 'assets/howto/flow.jpg'); v.setAttribute('src', 'assets/howto/flow.mp4');
+    frame.appendChild(v);
+    bg.classList.add('open');
+    document.body.style.overflow = 'hidden';
+    var p; try { p = v.play(); } catch (e) {}
+    if (p && p.catch) p.catch(function () {});
+  });
+  document.getElementById('vidx').addEventListener('click', close);
+  document.getElementById('vidclose').addEventListener('click', close);
+  bg.addEventListener('click', function (e) { if (e.target === bg) close(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
 })();
 </script>
 
