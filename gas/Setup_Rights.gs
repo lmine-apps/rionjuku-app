@@ -703,3 +703,156 @@ function moveWatch_(from, to) {
     sh.getRange(fromRow, 1, 1, 4).setValues([['', '', '', '']]);
   } catch (err) { /* 記録の引っ越しに失敗しても、本処理は続ける */ }
 }
+
+// ----- ④ 満期のお知らせ（LINEステップの着火・v1.15.0）-----
+/**
+ * 視聴期間が終わった方のLINEに、プロラインのステップを着火します（1日1回のタイマーで動く）。
+ *
+ * ・視聴権シートで「視聴終了」を過ぎた行を探し、その方のUIDでビーコンを呼ぶ
+ * ・お試し（商品コードに TRIAL を含む）と、それ以外（1年の商品）で、別のステップを着火する
+ * ・同じ講義をまだ見られる方（延長・買い直し済み、上位の商品をお持ち）には送らない
+ * ・同じ日に2つ満期になっても、1通だけ
+ * ・送った行のメモに「満期通知 2026-11-29」と残し、同じ行では二度と送らない
+ * ・満期から EXPIRE_WINDOW_DAYS 日を過ぎた古い行には送らない（入れた日に昔のぶんが一斉に飛ぶのを防ぐ）
+ *
+ * スクリプトプロパティ
+ *   EXPIRE_NOTICE        off（既定・何も送らない）／test（発行元が「テスト」の行だけ）／on（お客様の行だけ）
+ *   EXPIRE_BEACON_YEAR   1年の商品が終わったときのビーコン（…/call-beacon/XXXX/ まで。末尾のUIDは付けない）
+ *   EXPIRE_BEACON_TRIAL  お試しが終わったときのビーコン（同上）
+ *
+ * エディタから使うもの
+ *   expireNoticePreview()  … 送らずに「今日だれに送るか」だけをログに出す
+ *   setupExpireNotice()    … 毎日のタイマーを入れる（1回だけ）
+ *   removeExpireNotice()   … タイマーを外す
+ */
+const EXPIRE_PROP_MODE   = 'EXPIRE_NOTICE';
+const EXPIRE_PROP_YEAR   = 'EXPIRE_BEACON_YEAR';
+const EXPIRE_PROP_TRIAL  = 'EXPIRE_BEACON_TRIAL';
+const EXPIRE_WINDOW_DAYS = 7;
+const EXPIRE_HOUR        = 10;          // 毎日この時刻台（日本時間）に動かす
+const EXPIRE_MARK        = '満期通知';
+
+function expireMode_() {
+  const m = s_(PropertiesService.getScriptProperties().getProperty(EXPIRE_PROP_MODE)).toLowerCase();
+  return (m === 'on' || m === 'test') ? m : 'off';
+}
+function expireKind_(code) { return /trial/i.test(s_(code)) ? 'trial' : 'year'; }
+function expireBeacon_(kind) {
+  let u = s_(PropertiesService.getScriptProperties().getProperty(kind === 'trial' ? EXPIRE_PROP_TRIAL : EXPIRE_PROP_YEAR));
+  u = u.replace(/\[\[uid\]\]\s*$/i, '');          // 「…/[[uid]]」のまま貼られていても動くように
+  if (!/^https:\/\/[^\s]+$/.test(u)) return '';
+  return u.replace(/\/+$/, '') + '/';
+}
+function uidMask_(uid) { const s = s_(uid); return s.length > 8 ? s.slice(0, 4) + '…' + s.slice(-3) : '…'; }
+
+/**
+ * 送る相手を決める（ここでは送らない）。
+ *   all   … rightsAll_() の結果
+ *   memos … 行番号 → メモの文字
+ *   mode  … 'on'（お客様の行だけ）／'test'（発行元がテストの行だけ）
+ * → [{ uid, kind, rows:[行番号], codes:[商品コード] }]
+ */
+function expirePlan_(all, memos, now, mode) {
+  const oldest = new Date(now.getTime() - EXPIRE_WINDOW_DAYS * 86400000);
+  const groups = {};
+  const order = [];
+  all.forEach(function (r) {
+    if (!r.uid || r.unlimited || !r.end || !r.tags.length) return;
+    if (r.end >= now || r.end < oldest) return;                // まだ終わっていない／古すぎる
+    const isTest = r.from === PAY_TEST_FROM;
+    if (mode === 'test' ? !isTest : isTest) return;
+    if (s_(memos[r.row]).indexOf(EXPIRE_MARK) >= 0) return;    // この行はもう送った
+    // 同じ講義を、ほかの行でまだ見られるなら送らない（テストの行と本番の行は混ぜない）
+    const mine = rightsOf_(all, r.uid, isVmail_(r.mail) ? '' : r.mail).filter(function (x) {
+      return x.row !== r.row && (x.from === PAY_TEST_FROM) === isTest && (x.unlimited || (x.end && x.end >= now));
+    });
+    const covered = r.tags.every(function (t) {
+      return mine.some(function (x) { return hasTag_(x.tags, t); });
+    });
+    if (covered) return;
+    const kind = expireKind_(r.code);
+    const k = r.uid + '|' + kind;
+    if (!groups[k]) { groups[k] = { uid: r.uid, kind: kind, rows: [], codes: [] }; order.push(k); }
+    groups[k].rows.push(r.row);
+    groups[k].codes.push(r.code);
+  });
+  // お試しと1年の商品が同じ日に終わったときは、1年のほうだけ送る（1人1通）
+  // （お試しの行にも同じ印が付くよう、1年のほうの組に行を移す。翌日にお試しのぶんが飛ばないように）
+  return order.map(function (k) { return groups[k]; }).filter(function (g) {
+    const y = groups[g.uid + '|year'];
+    if (g.kind !== 'trial' || !y) return true;
+    y.rows = y.rows.concat(g.rows); y.codes = y.codes.concat(g.codes);
+    return false;
+  });
+}
+
+function expireRead_() {
+  const sh = ss_().getSheetByName(SH_RIGHT);
+  const memos = {};
+  if (!sh || sh.getLastRow() < 2) return { sh: sh, all: [], memos: memos };
+  const vals = sh.getRange(2, R_MEMO, sh.getLastRow() - 1, 1).getValues();
+  for (let i = 0; i < vals.length; i++) memos[i + 2] = s_(vals[i][0]);
+  return { sh: sh, all: rightsAll_(), memos: memos };
+}
+
+/** タイマーから毎日呼ばれる本体 */
+function expireNotice() {
+  const mode = expireMode_();
+  if (mode === 'off') { Logger.log('満期のお知らせ：EXPIRE_NOTICE が off なので何もしません'); return { ok: true, mode: mode, sent: 0 }; }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const now = new Date();
+    const d = expireRead_();
+    const plan = expirePlan_(d.all, d.memos, now, mode);
+    let sent = 0, failed = 0, noUrl = 0;
+    plan.forEach(function (g) {
+      const base = expireBeacon_(g.kind);
+      if (!base) { noUrl++; return; }
+      let ok = false, code = 0;
+      try {
+        const res = UrlFetchApp.fetch(base + encodeURIComponent(g.uid), { method: 'get', muteHttpExceptions: true });
+        code = res.getResponseCode();
+        ok = code >= 200 && code < 300;
+      } catch (err) { ok = false; }
+      if (!ok) { failed++; Logger.log('送れませんでした：' + uidMask_(g.uid) + '（' + g.kind + '・' + code + '）。明日もう一度ためします'); return; }
+      sent++;
+      g.rows.forEach(function (row) {
+        const cur = d.memos[row];
+        d.sh.getRange(row, R_MEMO).setValue((cur ? cur + '／' : '') + EXPIRE_MARK + ' ' + ymd_(now));
+      });
+    });
+    Logger.log('満期のお知らせ（' + mode + '）：送信 ' + sent + '／失敗 ' + failed + '／ビーコン未設定 ' + noUrl);
+    return { ok: true, mode: mode, sent: sent, failed: failed, noUrl: noUrl };
+  } finally { lock.releaseLock(); }
+}
+
+/** 送らずに、いま動かしたら誰に送るかだけを見る（off のときは on として見る） */
+function expireNoticePreview() {
+  const mode = expireMode_();
+  const d = expireRead_();
+  const plan = expirePlan_(d.all, d.memos, new Date(), mode === 'off' ? 'on' : mode);
+  const lines = plan.map(function (g) {
+    return uidMask_(g.uid) + '　' + (g.kind === 'trial' ? 'お試し終了' : '1年の商品が終了') + '　' + g.codes.join(',') + '　行' + g.rows.join(',');
+  });
+  const head = 'いまの設定：' + mode + '／ビーコン 1年=' + (expireBeacon_('year') ? '設定済み' : '未設定')
+    + '・お試し=' + (expireBeacon_('trial') ? '設定済み' : '未設定') + '／対象 ' + plan.length + ' 件';
+  Logger.log([head].concat(lines).join('\n'));
+  return { ok: true, mode: mode, count: plan.length };
+}
+
+function setupExpireNotice() {
+  const has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'expireNotice'; });
+  if (has) { Logger.log('タイマーはすでに入っています'); return 'exists'; }
+  ScriptApp.newTrigger('expireNotice').timeBased().everyDays(1).atHour(EXPIRE_HOUR).inTimezone(TZ).create();
+  Logger.log('毎日 ' + EXPIRE_HOUR + ' 時台に動くタイマーを入れました');
+  return 'created';
+}
+function removeExpireNotice() {
+  let n = 0;
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'expireNotice') { ScriptApp.deleteTrigger(t); n++; }
+  });
+  Logger.log('タイマーを ' + n + ' 個外しました');
+  return n;
+}
