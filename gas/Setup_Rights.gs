@@ -245,9 +245,9 @@ function rightsFor_(u) {
     r.tags.forEach(function (t) {
       const k = t.toLowerCase();
       const cur = best[k];
-      if (!cur) { best[k] = { tag: t, unlimited: r.unlimited, end: r.end }; return; }
+      if (!cur) { best[k] = { tag: t, unlimited: r.unlimited, end: r.end, code: r.code }; return; }
       if (cur.unlimited) return;
-      if (r.unlimited || r.end > cur.end) best[k] = { tag: t, unlimited: r.unlimited, end: r.end };
+      if (r.unlimited || r.end > cur.end) best[k] = { tag: t, unlimited: r.unlimited, end: r.end, code: r.code };
     });
   });
   const out = {};
@@ -259,6 +259,7 @@ function rightsFor_(u) {
       active: active,
       end: b.end,
       endAt: b.end ? fmt_(b.end) : '',
+      trial: /trial/i.test(s_(b.code)),          // お試しでご覧の方（アプリの「残り日数」の帯の言い回しに使う）
       daysLeft: (active && b.end) ? Math.ceil((b.end.getTime() - now.getTime()) / 86400000) : null
     };
   });
@@ -349,15 +350,29 @@ function purchaseCore_(p) {
     // 名簿（閲覧者一覧）と結びつける
     const who = ensureBuyer_(uid, mail, name, prod);
 
-    // 期限：同じ商品をまだお持ちなら、その続きから。無ければ今日から
+    // 期限：同じ講義（タグ）をまだご覧いただける方は、その期限の続きから。無ければ今日から。
+    // 商品が違っても続きから数える（お試し中に1年を買う・セットの方が片方だけ延長する、で残り日数を失わないように）。
+    // 講義が2つ入った商品は、短いほうの期限の続きから（長いほうは、これまでの期限がそのまま残る）。
     let end = null, extended = false;
     if (prod.days) {
-      let base = dayOnly_(now);
-      const still = mine.filter(function (r) { return r.unlimited || r.end > now; });
-      if (still.some(function (r) { return r.unlimited; })) {
+      const today = dayOnly_(now);
+      if (mine.some(function (r) { return r.unlimited; })) {
         end = null;                              // すでに無期限をお持ち
       } else {
-        still.forEach(function (r) { if (r.end > base) { base = dayOnly_(r.end); extended = true; } });
+        let base = null;
+        prod.tags.forEach(function (t) {
+          const k = t.toLowerCase();
+          let e = today;
+          had.forEach(function (r) {
+            if (r.unlimited || !(r.end > now)) return;
+            if (r.start && now < r.start) return;
+            if (!r.tags.some(function (x) { return x.toLowerCase() === k; })) return;
+            if (r.end > e) e = dayOnly_(r.end);
+          });
+          if (base === null || e < base) base = e;
+        });
+        if (base === null) base = today;
+        extended = base > today;
         end = new Date(base.getFullYear(), base.getMonth(), base.getDate() + prod.days);
       }
     }
@@ -722,8 +737,9 @@ function moveWatch_(from, to) {
  *
  * エディタから使うもの
  *   expireNoticePreview()  … 送らずに「今日だれに送るか」だけをログに出す
- *   setupExpireNotice()    … 毎日のタイマーを入れる（1回だけ）
- *   removeExpireNotice()   … タイマーを外す
+ *
+ * 毎日のタイマーは、エディタの「トリガー」画面で入れる（expireNotice・時間主導型・日付ベース・午前10時〜11時）。
+ * このプロジェクトは権限を絞ってあり、スクリプトからはタイマーを作れない。
  */
 const EXPIRE_PROP_MODE   = 'EXPIRE_NOTICE';
 const EXPIRE_PROP_YEAR   = 'EXPIRE_BEACON_YEAR';
@@ -839,20 +855,4 @@ function expireNoticePreview() {
     + '・お試し=' + (expireBeacon_('trial') ? '設定済み' : '未設定') + '／対象 ' + plan.length + ' 件';
   Logger.log([head].concat(lines).join('\n'));
   return { ok: true, mode: mode, count: plan.length };
-}
-
-function setupExpireNotice() {
-  const has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'expireNotice'; });
-  if (has) { Logger.log('タイマーはすでに入っています'); return 'exists'; }
-  ScriptApp.newTrigger('expireNotice').timeBased().everyDays(1).atHour(EXPIRE_HOUR).inTimezone(TZ).create();
-  Logger.log('毎日 ' + EXPIRE_HOUR + ' 時台に動くタイマーを入れました');
-  return 'created';
-}
-function removeExpireNotice() {
-  let n = 0;
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'expireNotice') { ScriptApp.deleteTrigger(t); n++; }
-  });
-  Logger.log('タイマーを ' + n + ' 個外しました');
-  return n;
 }

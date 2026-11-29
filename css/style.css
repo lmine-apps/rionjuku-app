@@ -1925,3 +1925,24 @@ html[data-season="natsu"] .fall i { filter: blur(.4px); }
 .series-switch .ss-btn.ss-buy:hover { background: rgba(98, 183, 231, .12); color: var(--sky-500); }
 .watch #vSwitch .series-switch { max-width: 440px; }
 .side-head .series-switch { margin-top: 2px; }
+
+/* ===== ご視聴期限が近い方への帯・延長の入口（2026-11-29） ===== */
+.right-bar { display: flex; align-items: center; gap: 10px; padding: 9px max(14px, env(safe-area-inset-right, 0px)) 9px max(14px, env(safe-area-inset-left, 0px));
+  background: linear-gradient(145deg, rgba(229, 245, 253, .96), #fff); border-bottom: 1px solid rgba(98, 183, 231, .32);
+  color: var(--ink-strong-2); font-size: 12.5px; line-height: 1.5; }
+.right-bar.soon { background: linear-gradient(145deg, #fdf3e6, #fff); border-bottom-color: #e6c79c; color: #9a5b1e; }
+.right-bar__txt { flex: 1; min-width: 0; font-weight: 700; letter-spacing: .02em; }
+.right-bar__txt b { font-size: 14.5px; }
+.right-bar__txt small { display: block; font-size: 11px; font-weight: 500; opacity: .8; }
+.right-bar__go { flex: none; border: 0; padding: 9px 16px; border-radius: 999px; background: var(--navy-800); color: #fff;
+  font: inherit; font-size: 12.5px; font-weight: 700; letter-spacing: .05em; white-space: nowrap; cursor: pointer;
+  box-shadow: 0 6px 14px rgba(7, 23, 44, .18); }
+.right-bar__go:active { transform: scale(.97); }
+.right-bar__x { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: inherit;
+  font-size: 17px; line-height: 1; opacity: .6; cursor: pointer; }
+.buy-item__ext { margin-top: 8px; padding: 7px 10px; border-radius: 8px; background: rgba(255, 255, 255, .8);
+  border: 1px dashed rgba(18, 52, 90, .22); font-size: 12px; font-weight: 700; line-height: 1.6; color: var(--ink-strong-2); }
+button.extend-btn { border: 0; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+html[data-skin="night"] .right-bar { background: linear-gradient(145deg, #1d3a55, #16304a); border-bottom-color: #2f5672; }
+html[data-skin="night"] .right-bar.soon { background: linear-gradient(145deg, #3a2f18, #2a2212); border-bottom-color: #6b5729; color: #e3bd7d; }
+html[data-skin="night"] .buy-item__ext { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .22); }

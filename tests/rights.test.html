@@ -225,12 +225,12 @@
   var r3 = buy({ uid: 'uNEW', product: 'L1-TRIAL' });
   t('同じ商品の再購入は、前の期限の続きから延びる', r3.ok && r3.extended && r3.end === ymd(150), r3);
   var r4 = buy({ uid: 'uNEW', product: 'L1', order: 'ord-1' });
-  t('別の商品は今日から数える', r4.ok && !r4.extended && r4.end === ymd(365), r4);
+  t('同じ講義の別の商品（お試し→1年）も、前の期限の続きから延びる', r4.ok && r4.extended && r4.end === ymd(515), r4);
   var r4b = buy({ uid: 'uNEW', product: 'L1', order: 'ord-1' });
   t('注文番号が同じなら二重に出さない', r4b.dup === true);
   var d2 = data(lg.token);
   t('同じタグは長いほうの期限が残る', (function () {
-    var dl = d2.courses[0].right.daysLeft; return dl >= 365 && dl <= 366;
+    var dl = d2.courses[0].right.daysLeft; return dl >= 515 && dl <= 516 && d2.courses[0].right.trial === false;
   })(), d2.courses[0].right);
 
   /* ---------- 期限切れ ---------- */

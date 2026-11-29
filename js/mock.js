@@ -41,8 +41,8 @@
   }
   function mockRight(tag) {
     if (!RIGHT_DEMO || tag !== 'L1') return null;
-    var days = RIGHT_DEMO === 'expired' ? -2 : (RIGHT_DEMO === 'soon' ? 10 : 300);
-    return { active: days >= 0, endAt: d(days) + ' 23:59', daysLeft: days >= 0 ? days + 1 : null };
+    var days = RIGHT_DEMO === 'expired' ? -2 : (RIGHT_DEMO === 'soon' ? 10 : RIGHT_DEMO === 'trial' ? 40 : RIGHT_DEMO === 'last' ? 3 : 300);
+    return { active: days >= 0, endAt: d(days) + ' 23:59', daysLeft: days >= 0 ? days + 1 : null, trial: RIGHT_DEMO === 'trial' };
   }
 
   // ── 決済テスト（運営だけ）のデモ。設定とテスト購入は、このブラウザに覚えさせる ──
@@ -63,7 +63,7 @@
     if (!best) return null;
     var en = new Date(best.end + 'T23:59:59');
     var days = Math.ceil((en.getTime() - Date.now()) / 86400000);
-    return { active: days > 0, endAt: best.end + ' 23:59', daysLeft: days > 0 ? days : null };
+    return { active: days > 0, endAt: best.end + ' 23:59', daysLeft: days > 0 ? days : null, trial: /TRIAL/.test(best.code) };
   }
 
   var COURSES = [
@@ -291,7 +291,7 @@
           var trialAgain = /TRIAL/.test(prod.code) && pt3.rights.length > 0;
           var base = new Date(), extended = false;
           pt3.rights.forEach(function (r) {
-            if (r.code !== prod.code) return;
+            if (!prod.tags.every(function (t) { return r.tags.indexOf(t) >= 0; })) return;   // 同じ講義をまだご覧いただけるなら、続きから
             var en = new Date(r.end + 'T00:00:00');
             if (en > base) { base = en; extended = true; }
           });

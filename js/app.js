@@ -820,6 +820,68 @@
       return null;                                                    // 視聴できる（ご購入中、または受講生としてお持ち）
     }).filter(Boolean);
   }
+  /**
+   * ご視聴期間の延長（2026-11-29）
+   *
+   * いまご覧いただいている講義を、期限の前に延長できるようにする。
+   * ・期限は、いまの期限の続きから延びる（GASの purchaseCore_ が計算する。お試し中に1年をお求めのときも同じ）
+   * ・入口は、メニュー・コース一覧の期限の行・期限が近い方への帯（#rightBar）
+   * ・帯は、残り RIGHT_SOON 日を切った方と、お試しでご覧の方に出す。LINEのステップは使わない
+   */
+  var RIGHT_SOON = 30;
+  function extendOffers() {
+    var cfg = RJ.CFG.BUY;
+    if (!cfg || !cfg.PRODUCTS || !state.user || (state.user.admin && !testing())) return [];
+    var cs = state.courses || [];
+    return cfg.PRODUCTS.filter(function (p) {
+      return !state.user.admin || inTest(p.tag);
+    }).map(function (p) {
+      var c = cs.filter(function (x) { return x.name === p.course; })[0];
+      var r = c && c.right;
+      if (!r || !r.active || r.daysLeft == null) return null;         // 無期限・受講生としてお持ちの方には出さない
+      return { p: p, extend: true, right: r };
+    }).filter(Boolean);
+  }
+  function allOffers() { return buyOffers().concat(extendOffers()); }
+  function shortName(p) { return String(p.name || p.course).split(/[\s　]+/)[0]; }
+  function leftText(r) { return r.daysLeft <= 1 ? '本日まで' : 'あと' + r.daysLeft + '日'; }
+  /** メニューの「購入」と、期限が近い方への帯を、いまの内容に合わせる */
+  function paintBuyEntries() {
+    var buy = buyOffers().length, ext = extendOffers().length;
+    $('mBuy').classList.toggle('hidden', !buy && !ext);
+    $('mBuy').textContent = buy && ext ? '🛒 講義の購入・延長' : (ext ? '🛒 ご視聴期間を延長' : '🛒 講義を追加で購入');
+    paintRightBar();
+  }
+  function rightBarKey() {
+    var d = new Date(), u = state.user || {};
+    return 'rj_rightbar_closed:' + (RJ.MOCK ? 'demo:' : 'live:') + String(u.uid || u.email || '').trim().toLowerCase()
+      + ':' + d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+  function paintRightBar() {
+    var bar = $('rightBar');
+    if (!bar) return;
+    var list = (dataFresh && !SHOOTING) ? extendOffers().filter(function (o) {
+      return o.right.trial || o.right.daysLeft <= RIGHT_SOON;
+    }) : [];
+    var closed = false;
+    try { closed = localStorage.getItem(rightBarKey()) === '1'; } catch (e) {}
+    if (!list.length || closed) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+    list.sort(function (a, b) { return a.right.daysLeft - b.right.daysLeft; });
+    var o = list[0], r = o.right;
+    bar.className = 'right-bar' + (r.daysLeft <= 7 ? ' soon' : '');
+    bar.innerHTML = '<span class="right-bar__txt">'
+      + (r.trial
+        ? esc(shortName(o.p)) + ' のお試し期間は <b>' + leftText(r) + '</b>です'
+        : esc(shortName(o.p)) + ' のご視聴期限は <b>' + leftText(r) + '</b>です')
+      + '<small>' + esc(RJ.jpDate(r.endAt)) + 'まで' + (list.length > 1 ? '・ほか' + (list.length - 1) + '講義' : '') + '</small></span>'
+      + '<button class="right-bar__go" type="button">' + (r.trial ? '1年プランを見る' : '延長する') + '</button>'
+      + '<button class="right-bar__x" type="button" aria-label="今日は閉じる">×</button>';
+    bar.querySelector('.right-bar__go').addEventListener('click', function () { showBuy(false, true); });
+    bar.querySelector('.right-bar__x').addEventListener('click', function () {
+      try { localStorage.setItem(rightBarKey(), '1'); } catch (e) {}
+      bar.classList.add('hidden'); bar.innerHTML = '';
+    });
+  }
   function yen(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '円'; }
   function buyCardsHtml() {
     var offers = buyOffers();
@@ -856,9 +918,10 @@
     showBuy(true);
     return true;
   }
-  function showBuy(fromLine) {
+  function showBuy(fromLine, extFirst) {
     var cfg = RJ.CFG.BUY || {};
-    var offers = buyOffers();
+    var offers = extFirst ? extendOffers().concat(buyOffers()) : allOffers();   // 帯から開いたときは、延長を先に
+    var nExt = offers.filter(function (o) { return o.extend; }).length;
     if (!offers.length) {
       RJ.modal('講義のご購入', '<p style="margin-top:0">ただいま、追加でお求めいただける講義はありません。</p>',
         null, { cancelText: '閉じる' });
@@ -868,7 +931,10 @@
     var test = testing();
     // LINEから戻ってきたときは、かならずそのまま決済へ（もう一度LINEへ回さない）
     var direct = !!payUid && (fromLine || !cfg.VIA_LINE);
-    var html = '<p style="margin-top:0;font-size:14px">お持ちでない講義を、追加でお求めいただけます。</p>'
+    var html = '<p style="margin-top:0;font-size:14px">'
+      + (nExt === offers.length ? 'ご視聴期間を、期限の前に延長いただけます。'
+        : nExt ? '講義の追加と、ご視聴期間の延長ができます。'
+        : 'お持ちでない講義を、追加でお求めいただけます。') + '</p>'
       + offers.map(function (o) {
         var p = o.p;
         return '<div class="buy-item">'
@@ -876,11 +942,15 @@
           + (p.desc ? '<div class="buy-item__desc">' + esc(p.desc) + '</div>' : '')
           + '<div class="buy-item__meta"><b>' + yen(p.price) + '</b><small>（税込・一回払い）</small>'
           + '<span>ご視聴期間 ' + esc(p.term || '') + '</span></div>'
+          + (o.extend
+            ? '<div class="buy-item__ext">' + (o.right.trial ? 'お試しの終了日' : 'いまのご視聴期限')
+              + '（' + esc(RJ.jpDate(o.right.endAt)) + '）の続きから、' + esc(p.term || '') + '延びます。</div>'
+            : '')
           + (test
             ? '<button class="btn buy-item__go" data-testbuy="' + esc(p.code) + '" type="button">テスト購入（決済なし）</button>'
             : direct
             ? '<a class="btn buy-item__go" target="_blank" rel="noopener" href="' + esc(cfg.PD_BASE + p.pd + '?uid=' + encodeURIComponent(payUid)) + '">'
-              + (o.renew ? 'もう一度購入する' : '購入手続きへ') + '</a>'
+              + (o.extend ? (o.right.trial ? '1年プランを購入する' : '延長の手続きへ') : o.renew ? 'もう一度購入する' : '購入手続きへ') + '</a>'
             : '')
           + '</div>';
       }).join('')
@@ -891,8 +961,9 @@
             + '<p class="hint">凛穏塾のLINEが開き、ご購入ページのご案内が届きます。</p>'
           : '<p class="hint">ご購入は、凛穏塾の公式LINEからお手続きいただけます。</p>'))
       + '<p class="buy-note">ご視聴いただけるのは、ご購入者ご本人のみです。内容の転用・転売・共有はご遠慮ください。</p>'
-      + '<p class="hint">ご購入が済みましたら、右上のメニュー「最新の状態に更新」を押すと、コースが追加されます。</p>';
-    var m = RJ.modal('講義のご購入', html, null, { cancelText: '閉じる' });
+      + '<p class="hint">ご購入が済みましたら、右上のメニュー「最新の状態に更新」を押すと、'
+      + (nExt === offers.length ? 'ご視聴期限が新しくなります。' : nExt ? 'コースの追加・ご視聴期限に反映されます。' : 'コースが追加されます。') + '</p>';
+    var m = RJ.modal(nExt === offers.length ? 'ご視聴期間の延長' : '講義のご購入', html, null, { cancelText: '閉じる' });
     Array.prototype.forEach.call(m.host.querySelectorAll('[data-testbuy]'), function (b) {
       b.addEventListener('click', function () { testBuy(b, m); });
     });
@@ -1263,7 +1334,7 @@
     }
     renderNewsBadge();
     $('mOpening').classList.toggle('hidden', !isBuyer());
-    $('mBuy').classList.toggle('hidden', !buyOffers().length);
+    paintBuyEntries();
     paintPayTestBar();
   }
 
@@ -1305,7 +1376,7 @@
       showPicker();                  // 複数ならコース選択
     }
     $('mOpening').classList.toggle('hidden', !isBuyer());
-    $('mBuy').classList.toggle('hidden', !buyOffers().length);
+    paintBuyEntries();
     paintPayTestBar();
     // 凛穏オンライン講義をお求めの方には、いちばん最初にオープニングをご覧いただく（閉じたあとに下の2つへ進む）
     if (scheduleOpening()) return;
@@ -1587,7 +1658,9 @@
     return '<span>🔒 ご視聴期間が終了しました。</span>'
       + (RJ.CFG.EXTEND_URL
         ? '<a class="extend-btn" href="' + esc(RJ.CFG.EXTEND_URL) + '" target="_blank" rel="noopener">延長はこちら</a>'
-        : '<span class="extend-note">延長をご希望の方は、凛穏塾のLINEからお手続きいただけます。</span>');
+        : (buyOffers().length
+          ? '<button class="extend-btn" data-rebuy type="button">もう一度購入する</button>'
+          : '<span class="extend-note">延長をご希望の方は、凛穏塾のLINEからお手続きいただけます。</span>'));
   }
   /** コースの視聴期限を1行で（常時販売でお求めの方だけ。受講生には何も出ない） */
   function rightLine(c) {
@@ -1596,7 +1669,8 @@
     if (!r.active) return '<span class="pick-right gone">ご視聴期間が終了しました（延長できます）</span>';
     if (r.daysLeft == null) return '';
     return '<span class="pick-right' + (r.daysLeft <= 14 ? ' soon' : '') + '">ご視聴期限：'
-      + esc(RJ.jpDate(r.endAt)) + 'まで（残り' + r.daysLeft + '日）</span>';
+      + esc(RJ.jpDate(r.endAt)) + 'まで（残り' + r.daysLeft + '日）'
+      + (r.daysLeft <= RIGHT_SOON && extendOffers().some(function (o) { return o.right === r; }) ? '・延長できます' : '') + '</span>';
   }
 
   function openVideo(i, resumeSeconds) {
@@ -1619,7 +1693,11 @@
     if (v.state !== 'open') {
       limit.className = 'limit-bar soon';
       // 常時販売でお求めの方の期限切れは、延長の入口をいっしょに出す
-      if (v.state === 'expired' && v.byRight) { limit.className += ' extend'; limit.innerHTML = extendHtml(); }
+      if (v.state === 'expired' && v.byRight) {
+        limit.className += ' extend'; limit.innerHTML = extendHtml();
+        var rb = limit.querySelector('[data-rebuy]');
+        if (rb) rb.addEventListener('click', function () { showBuy(false); });
+      }
       else limit.textContent = lockLabel(v);
       limit.classList.remove('hidden');
     } else if (v.daysLeft != null) {
