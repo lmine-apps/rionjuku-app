@@ -39,8 +39,11 @@
       { row: 62, course: '凛穏オンライン講義 LEVEL2', chapter: '2Days講座', title: '第1講　永遠に幸せになれない人達の共通点', url: 'https://vimeo.com/1200889077', note: '0:00:24　講義の注意点\n0:07:47　運を自分で作る　凛穏塾理念', tag: '', hidden: false, start: '', end: '' }
     );
   }
+  // ?paiddelay=N … ご購入直後のデモ。N回目の問い合わせまでは、名簿にも視聴権にもまだ居ないことにする
+  var PAID_DELAY = Number((location.search.match(/[?&]paiddelay=(\d+)/) || [])[1] || 0), paidUid = 0, paidData = 0;
   function mockRight(tag) {
     if (!RIGHT_DEMO || tag !== 'L1') return null;
+    if (PAID_DELAY && paidData <= PAID_DELAY) return null;
     var days = RIGHT_DEMO === 'expired' ? -2 : (RIGHT_DEMO === 'soon' ? 10 : RIGHT_DEMO === 'trial' ? 40 : RIGHT_DEMO === 'last' ? 3 : 300);
     return { active: days >= 0, endAt: d(days) + ' 23:59', daysLeft: days >= 0 ? days + 1 : null, trial: RIGHT_DEMO === 'trial' };
   }
@@ -201,7 +204,12 @@
           resolve({ ok: true, token: 'mock:' + u.email, user: u });
           return;
         }
-        if (action === 'uid_login') { resolve({ ok: false, error: 'quick_login_off' }); return; }
+        if (action === 'uid_login') {
+          if (!PAID_DELAY) { resolve({ ok: false, error: 'quick_login_off' }); return; }
+          if (++paidUid <= PAID_DELAY) { resolve({ ok: false, error: 'uid_not_found' }); return; }
+          resolve({ ok: true, token: 'mock:demo@example.com', user: user('demo@example.com') });
+          return;
+        }
         if (action === 'first_check') {
           var fm = String(p.email || '').trim().toLowerCase();
           var fs = STUDENTS.filter(function (x) { return x.email === fm; })[0];
@@ -232,6 +240,7 @@
           return;
         }
         if (action === 'data') {
+          paidData++;
           resolve({
             ok: true, user: me, courses: buildCourses(me), news: newsFor(me),
             watched: Object.keys(WATCHED).map(Number),

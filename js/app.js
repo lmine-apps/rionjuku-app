@@ -1264,6 +1264,96 @@
       null, { cancelText: 'わかりました' });
   }
 
+  /**
+   * ご購入直後の待ち受け（2026-11-30）
+   *
+   * 決済完了の画面のボタンから「?uid=…&paid=SET」のように開かれたときの動き。
+   * 視聴権は、決済のあとプロラインのステップ移動から作られるので、完了直後に開くと
+   * 「まだ名簿にいない」「まだ講義が開いていない」数秒に当たることがある。
+   * そのあいだはログイン画面や鍵つきの一覧を見せず、「確認しています」とお伝えして待つ。
+   * ・paid の値は SET / L1 / L2 / TRIAL（どの講義が開けば済みかの目印）。それ以外は「どれか1つ開けば済み」
+   * ・PAID_EVERY ミリ秒おきに PAID_MAX 回まで確かめ、だめならLINEのメッセージへご案内する
+   */
+  var PAID_TAGS = { set: ['L1', 'L2'], l1: ['L1'], l2: ['L2'], trial: ['L1'] };
+  var PAID_EVERY = 3000, PAID_MAX = 20;
+  var paidKey = ((location.search.match(/[?&]paid=([A-Za-z0-9_-]+)/) || [])[1] || '').toLowerCase();
+  var paidHost = null;
+  function paidShow() {
+    if (paidHost) return;
+    paidHost = document.createElement('div');
+    paidHost.className = 'paid-wait';
+    paidHost.setAttribute('role', 'status');
+    paidHost.innerHTML = '<div class="paid-wait__box"><div class="spinner"></div>'
+      + '<p class="paid-wait__t">ご購入を確認しています</p>'
+      + '<p class="paid-wait__d">まもなく講義がひらきます。<br>このまま少しだけお待ちください。</p></div>';
+    document.body.appendChild(paidHost);
+  }
+  /** 待ち受けを終える。開き直したときにもう一度待たないよう、アドレスの目印も外す */
+  function paidClear() {
+    paidKey = '';
+    if (paidHost) { paidHost.parentNode.removeChild(paidHost); paidHost = null; }
+    try {
+      var q = location.search.replace(/([?&])paid=[^&]*(&|$)/, function (m, a, b) { return b ? a : ''; });
+      history.replaceState(null, '', location.pathname + q + location.hash);
+    } catch (e) {}
+  }
+  function paidReflected() {
+    var u = state.user;
+    if (!u || (u.admin && !testing())) return true;          // 運営は全部見えるので待たない
+    var cs = state.courses || [];
+    var tags = PAID_TAGS[paidKey];
+    if (!tags) return cs.some(function (c) { return c.right && c.right.active; });
+    return tags.every(function (t) {
+      var p = ((RJ.CFG.BUY && RJ.CFG.BUY.PRODUCTS) || []).filter(function (x) { return x.tag === t; })[0];
+      var c = p && cs.filter(function (x) { return x.name === p.course; })[0];
+      return !!c && (!c.right || c.right.active);
+    });
+  }
+  function paidGiveUp() {
+    paidClear();
+    RJ.modal('ご購入の確認に時間がかかっています',
+      '<p style="margin-top:0">お支払いは完了しています。ご安心ください。</p>'
+      + '<p>お手数ですが、<b>LINEに届くメッセージの「講義を見る」ボタン</b>から、もう一度おひらきください。</p>'
+      + '<p class="hint">それでもひらけないときは、凛穏塾のLINEにそのままご返信ください。</p>',
+      null, { cancelText: 'わかりました' });
+  }
+  /** まだ名簿にいない方：名簿に載る（＝LINEだけで入れるようになる）まで確かめ直す */
+  function paidLogin(n) {
+    paidShow();
+    setTimeout(function () {
+      api('uid_login', { uid: uid }, { quiet: true })
+        .then(function (res) {
+          if (res && res.ok) { store.save(res.token, res.user); start(); return; }
+          if (n + 1 >= PAID_MAX || !(res && res.error === 'uid_not_found')) { start(); paidGiveUp(); return; }
+          paidLogin(n + 1);
+        })
+        .catch(function () { if (n + 1 >= PAID_MAX) { start(); paidGiveUp(); } else paidLogin(n + 1); });
+    }, PAID_EVERY);
+  }
+  /** 入れたけれど講義がまだ開いていない方：視聴権が届くまで確かめ直す */
+  function paidPoll(n) {
+    paidShow();
+    setTimeout(function () {
+      api('data', { token: store.token(), uid: uid }, { quiet: true })
+        .then(function (res) {
+          if (res && res.ok) {
+            applyData(res);
+            if (paidReflected()) {
+              saveDataCache(res);
+              paidClear();
+              renderApp();
+              if (guideClose) guideClose(false);     // 待っているあいだに出た使い方ガイドは閉じ、オープニングから始める
+              if (!document.querySelector('.modal')) scheduleOpening();
+              return;
+            }
+          }
+          if (n + 1 >= PAID_MAX) { paidGiveUp(); return; }
+          paidPoll(n + 1);
+        })
+        .catch(function () { if (n + 1 >= PAID_MAX) paidGiveUp(); else paidPoll(n + 1); });
+    }, PAID_EVERY);
+  }
+
   function applyData(res) {
     // 開くたびにログインの期限を延ばす（2026-11-16）。
     // 控え（localStorage）から読んだときは res.token が無いので、そのときは触らない。
@@ -1312,6 +1402,7 @@
         saveDataCache(res);
         migrateOldWatched();
         if (shown) reRender(); else renderApp();
+        if (paidKey) { if (paidReflected()) paidClear(); else paidPoll(0); }
         // 控えを先に出したときは、最新の内容が届いてから判断する（ご購入の直後は、控えにまだコースが無い）
         if (shown && !guideClose && !document.querySelector('.modal')) { if (!scheduleOpening()) scheduleBuy(); }
         scheduleAccountSetup();
@@ -2327,6 +2418,7 @@
       api('uid_login', { uid: uid })
         .then(function (res) {
           if (res && res.ok) { store.save(res.token, res.user); start(); return; }
+          if (paidKey && res && res.error === 'uid_not_found') { paidLogin(0); return; }   // ご購入直後：名簿に載るまで待つ
           start();
           // LINEから開いてくださったのに、まだ結びついていない方（2026-11-16）。
           // 黙ってログイン画面を出すと「LINEから来たのに入れない」と見えてしまうので、
@@ -2336,6 +2428,7 @@
         .catch(function () { start(); });
     } else {
       start();
+      if (paidKey && !store.token()) paidGiveUp();
     }
   }
 

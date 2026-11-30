@@ -1946,3 +1946,12 @@ button.extend-btn { border: 0; font: inherit; font-size: 13px; font-weight: 700;
 html[data-skin="night"] .right-bar { background: linear-gradient(145deg, #1d3a55, #16304a); border-bottom-color: #2f5672; }
 html[data-skin="night"] .right-bar.soon { background: linear-gradient(145deg, #3a2f18, #2a2212); border-bottom-color: #6b5729; color: #e3bd7d; }
 html[data-skin="night"] .buy-item__ext { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .22); }
+
+/* ご購入直後の待ち受け（2026-11-30）。ログイン画面や一覧の上にかぶせる */
+.paid-wait { position: fixed; inset: 0; z-index: 12000; display: grid; place-items: center; padding: 24px;
+  background: linear-gradient(160deg, #0b203d 0%, #12345a 55%, #1d5b8c 100%); color: #fff; text-align: center; }
+.paid-wait__box { max-width: 22em; }
+.paid-wait .spinner { margin: 0 auto 22px; }
+.paid-wait__t { margin: 0 0 10px; font-size: 21px; font-weight: 700; letter-spacing: .04em; }
+.paid-wait__d { margin: 0; font-size: 16px; line-height: 1.9; opacity: .92; }
+.paid-wait .spinner { width: 34px; height: 34px; border-width: 3px; }
